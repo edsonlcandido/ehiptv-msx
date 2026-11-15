@@ -77,6 +77,14 @@ public sealed class MsxContent
     [JsonPropertyName("compress")]
     public bool? Compress { get; set; }
 
+    /// <summary>
+    /// "false" desliga o cache do MSX para esta tela: o conteudo e baixado de
+    /// novo sempre que a tela volta a aparecer. E o que mantem a secao
+    /// "Ultimos assistidos" doInicio atualizada sem reiniciar o app.
+    /// </summary>
+    [JsonPropertyName("cache")]
+    public bool? Cache { get; set; }
+
     [JsonPropertyName("headline")]
     public string? Headline { get; set; }
 

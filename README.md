@@ -8,7 +8,7 @@ as telas de conteúdo — tudo gerado a partir do provedor, em tempo real.
 
 | # | Tela | Conteúdo |
 |---|------|----------|
-| 1 | **Início** | 3 cards com o nome centralizado: Canais ao vivo / Filmes / Séries |
+| 1 | **Início** | 3 cards com o nome centralizado: Canais ao vivo / Filmes / Séries — rolando para baixo, a seção "Últimos assistidos" |
 | 2 | **Canais** | Coluna nativa do app com **todas as categorias de TV** + lista de canais no estilo *Channel List* do MSX (logo, nome, **programa no ar**, horário e barra de progresso) |
 | 3 | **Filmes** | Coluna nativa do app com **todas as categorias de filmes** + grade de pôsteres verticais que **carrega mais ao rolar** (Paging Plugin) → reproduz (`/movie/….mp4`) |
 | 4 | **Séries** | Mesmo desenho da tela de Filmes → **página de detalhe** (vitrine com capa + sinopse, episódios separados por temporada) → reproduz (`/series/….mp4`) |
@@ -213,6 +213,64 @@ de resultados em tela cheia, paginada** pelo Paging Plugin.
   propósito: carregado em contexto seguro, o plugin reescreve a URL do content service para
   `https` e mataria o app — que só serve HTTP (o provedor é só HTTP).
 
+## Continuar assistindo: a seção "Últimos assistidos" no Início
+
+A tela inicial tem **duas seções empilhadas na vertical**: os 3 cards (como antes) e, rolando
+para baixo, a seção **"Últimos assistidos"** com o que o usuário acabou de assistir.
+
+```
+┌────────────────────────────────────────────┐  ← seção 1 (como hoje)
+│   [ Canais ao vivo ] [ Filmes ] [ Séries ] │    layout "0,1,4,4" / "4,1,4,4" / "8,1,4,4"
+└────────────────────────────────────────────┘
+                    ↓ rola para baixo
+┌────────────────────────────────────────────┐  ← seção 2
+│  ÚLTIMOS ASSISTIDOS                         │    teaser "0,0,12,1"
+│  [c][c][c][c][c][c]                        │    até 6 cartazes "{2*i},1,2,4"
+└────────────────────────────────────────────┘
+```
+
+- **O que o clique faz**: filme **abre o filme de novo**, série **abre a página da mídia**
+  (a vitrine com as temporadas) e canal **acessa o canal**.
+- Sem histórico, a seção 2 **não existe** — o Início é só a seção 1, como antes.
+
+### Como o app sabe o que foi assistido
+
+O playback do MSX vai direto do app para o provedor, então o app não "vê" a reprodução. Quem
+avisa é o **próprio MSX**: todo item reproduzível carrega a extended property
+
+```json
+"properties": { "trigger:start": "execute:service:{host}/msx/history/record?kind=movie&id=415190&category_id=25" }
+```
+
+`trigger:start` dispara quando o vídeo **começa**, e o MSX chama o serviço `execute:service:`
+(o mesmo mecanismo do EPG). Os parâmetros são curtos de propósito: `kind` (`movie`/`series`/`live`),
+`id` (stream_id ou series_id) e `category_id` (a categoria de origem, com ela o app acha a capa e
+a página da série).
+
+O gancho está nos cartazes de **filmes** (grade e busca), nas linhas de **canais** (lista e busca)
+e nas linhas de **episódio** — no episódio, é a **série** que entra no histórico.
+
+### Onde o histórico fica
+
+Um arquivo JSON por usuário (`{HISTORY_PATH}/{usuario}.json`), gravado de forma atômica
+(`.tmp` + move). O caminho vem da seção `History` do `appsettings.json` e pode ser sobrescrito
+pela variável de ambiente **`HISTORY_PATH`**:
+
+```json
+"History": {
+  "Path": "data/history",
+  "MaxItems": 50,
+  "MaxAgeDays": 30,
+  "StripItems": 6
+}
+```
+
+- **Em produção, monte um volume do Easypanel em `/data`** e aponte `HISTORY_PATH=/data/history`:
+  sem volume, o histórico se perde a cada rebuild do container.
+- Se o disco não for gravável, o app **segue só em memória** (aviso no log) — nada quebra.
+- Os metadados (título, capa, ano, nota) são gravados junto, então a faixa **aparece mesmo com o
+  provedor fora do ar** (o provedor cai com 521 com frequência).
+
 ## A credencial vai no primeiro trecho da URL
 
 O usuário e a senha **sempre ficam no primeiro trecho do host** (prefixo) e valem para
@@ -246,7 +304,7 @@ e o `X-Forwarded-Proto` para montar as URLs públicas.
 |------|-----------|
 | `GET /msx/start.json` | Start Object (aponta para a tela inicial) |
 | `GET /msx/menu.json` | Menu Root (barra lateral, opcional) |
-| `GET /msx/content/home.json` | Tela 1 — Início (os 3 itens) |
+| `GET /msx/content/home.json` | Tela 1 — Início (os 3 itens + a seção "Últimos assistidos") |
 | `GET /msx/menu/live.json` | Menu de TV (coluna nativa do app com todas as categorias) |
 | `GET /msx/content/live.json` | Tela 2 — Canais (lista no estilo *Channel List*) |
 | `GET /msx/content/live/{categoryId}.json` | Canais da categoria (mesma lista) |
@@ -266,6 +324,8 @@ e o `X-Forwarded-Proto` para montar as URLs públicas.
 | `GET /msx/content/series-season/{seriesId}/{season}.json?category_id=…` | Episódios de uma temporada |
 | `GET /msx/service/search/{kind}.json?input=…` | Content service do Input Plugin (devolve a ação da página de resultados) |
 | `GET /msx/service/search/{kind}.json?q=…&offset=…&limit=…` | Content service do Paging Plugin (página de resultados da busca) |
+| `GET\|POST /msx/history/record?kind=…&id=…&category_id=…` | Grava um item em "últimos assistidos" (chamado pelo `trigger:start` do MSX) |
+| `GET /msx/history` | Inspeção do histórico do usuário (JSON simples, para depuração) |
 | `GET /player_api.php` | API Xtream Codes padrão (veja abaixo) |
 | `GET /msx/diagnostico.json` | Diagnóstico do provedor (ver abaixo) |
 | `GET /msx/preview` | Preview no `msx.benzac.de` com o JSON em base64 |
@@ -281,6 +341,11 @@ O `start.json` responde com `parameter: "content:{…}/msx/content/home.json"` �
 `menu:…`. É essa diferença que faz o MSX **não mostrar a barra lateral esquerda**: a
 tela inicial fica em tela cheia com os 3 cards (TV / Filmes / Séries). O menu completo
 (com todas as categorias) continua disponível em `/msx/menu.json`.
+
+A tela do Início é do tipo `"list"` com **duas seções empilhadas na vertical** (os 3 cards e
+"Últimos assistidos"), então o conteúdo **rola para baixo**. O `cache: false` no root desliga o
+cache do MSX nessa tela: sem ele a seção de últimos assistidos só apareceria depois de reiniciar
+o app na TV.
 
 ## Provedor bloqueado (404): cadeia de candidatos e relay
 
@@ -396,6 +461,12 @@ provedor entram por variável de ambiente (ver abaixo) ou pelo arquivo de secret
   "SearchLimit": 16,
   "SearchIndexCacheMinutes": 30,
   "SearchMaxResults": 300
+},
+"History": {
+  "Path": "data/history",
+  "MaxItems": 50,
+  "MaxAgeDays": 30,
+  "StripItems": 6
 }
 ```
 
@@ -442,6 +513,12 @@ provedor entram por variável de ambiente (ver abaixo) ou pelo arquivo de secret
 - `DefaultLiveCategory` / `DefaultVodCategory` / `DefaultSeriesCategory` — categoria que abre
   cada tela (`"1"` = *Canais | Abertos*). Se o id não existir no provedor, a primeira
   categoria da lista é usada.
+- `History:Path` — pasta do histórico de "últimos assistidos" (fora do repo). Sobrescreve
+  com a variável de ambiente `HISTORY_PATH` (em produção, um volume do Easypanel montado
+  em `/data`).
+- `History:MaxItems` / `History:MaxAgeDays` — quanto o histórico guarda por usuário.
+- `History:StripItems` — quantos itens aparecem na seção "Últimos assistidos" (6 = uma
+  faixa cheia na grade 12×6).
 
 ## Endereços do provedor (fora do repositório)
 
@@ -543,6 +620,13 @@ docker run -p 8080:8080 -e Xtream__PublicBaseUrl=http://<usuario>-<senha>.localh
 - `truncation: "text"` corta o texto em **uma linha** com reticências (serve para a linha de
   episódio). Na vitrine da série o texto **não** é truncado: a sinopse é limitada no servidor
   para caber em 3 linhas, senão ela invade a linha do título.
+- O MSX avisa o servidor quando a reprodução começa pela extended property
+  `trigger:start` (`execute:service:{URL}`) — é assim que o histórico de "últimos assistidos"
+  é preenchido. O `execute:service:` é o mesmo mecanismo do EPG (0.1.90+).
+- O tipo `"list"` do Content Root **empilha as páginas de conteúdo na vertical** (e o
+  `type: "pages"` seria horizontal) — é o que dá a rolagem entre as seções do Início.
+- `template` + `items` e `pages` são **mutuamente exclusivos** no MSX: uma tela com
+  posicionamento manual (cada item com seu `layout`) não pode usar template.
 - `separation` + `alignment: "separation-text-right"` divide o item em duas áreas: o título
   (código do episódio) fica à esquerda e o texto (sinopse) à direita.
 - O `tag` do MSX vira uma **fita diagonal** no canto (e o `stamp`, uma etiqueta no canto
