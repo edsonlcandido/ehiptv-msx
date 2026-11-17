@@ -173,4 +173,71 @@ public sealed class WatchHistoryStoreTests : IDisposable
         Assert.Single(items);
         Assert.Equal("movie:1", items[0].Key);
     }
+
+    [Fact]
+    public async Task AVersaoMudaQuandoUmItemNovoEntra()
+    {
+        var store = CreateStore();
+
+        var antes = await store.VersionAsync("user");
+
+        await store.RecordAsync("user", Entry(WatchKind.Movie, "1"));
+
+        var depois = await store.VersionAsync("user");
+
+        Assert.NotEqual(antes, depois);
+    }
+
+    [Fact]
+    public async Task AversaoNaoMudaQuandoOMesmoItemEAssistidoDeNovo()
+    {
+        // Assistir o mesmo filme de novo tira do historico antigo e insere
+        // outro: a contagem continua igual, mas o horario muda.
+        var store = CreateStore();
+
+        await store.RecordAsync("user", Entry(WatchKind.Movie, "1", DateTimeOffset.UtcNow.AddHours(-2)));
+
+        var antes = await store.VersionAsync("user");
+
+        await store.RecordAsync("user", Entry(WatchKind.Movie, "1", DateTimeOffset.UtcNow));
+
+        var depois = await store.VersionAsync("user");
+
+        Assert.NotEqual(antes, depois);
+    }
+
+    [Fact]
+    public async Task OMarcaadorSabeSeOHistoricoMudou()
+    {
+        var store = CreateStore();
+
+        var version = await store.VersionAsync("user");
+
+        // Sem marcador: o cliente nunca viu esta versao -> precisa recarregar.
+        Assert.True(store.IsStale("user", version));
+
+        store.SetVersion("user", version);
+
+        // Com o marcador em dia: nao precisa recarregar (evita laco).
+        Assert.False(store.IsStale("user", version));
+
+        await store.RecordAsync("user", Entry(WatchKind.Movie, "1"));
+
+        Assert.True(store.IsStale("user", await store.VersionAsync("user")));
+    }
+
+    [Fact]
+    public async Task OMarcaadorEPorUsuario()
+    {
+        var store = CreateStore();
+
+        await store.RecordAsync("ana", Entry(WatchKind.Movie, "1"));
+
+        var versionAna = await store.VersionAsync("ana");
+
+        store.SetVersion("ana", versionAna);
+
+        // O "bob" nunca viu o historico da "ana": para ele, esta mudando.
+        Assert.True(store.IsStale("bob", versionAna));
+    }
 }

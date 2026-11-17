@@ -212,11 +212,32 @@ app.MapGet("/msx/ajuda.json", (HttpContext context) =>
 
 // Tela 1 - Inicio (os 3 items: TV, Filmes, Series + a secao de "ultimos
 // assistidos", que so existe quando ha historico).
+//
+// O "reference" aponta para a mesma tela em /home-data.json. E o que permite
+// recarregar a tela doInicio em tempo de execucao: o MSX so recarrega conteudo
+// carregado no startup se ele vier por "reference". O conteudo tambem vem
+// embutido aqui (para versoes antigas do MSX, que ignoram o "reference").
 app.MapGet("/msx/content/home.json", async (HttpContext context, CredentialResolver resolver,
     MsxContentFactory factory) =>
 {
     var credential = resolver.Resolve(context);
-    return Results.Json(await factory.BuildHomeAsync(context, credential), MsxJson.Options);
+    var content = await factory.BuildHomeAsync(context, credential);
+
+    content.Reference = $"{factory.PublicBaseUrl(context)}/msx/content/home-data.json";
+
+    return Results.Json(content, MsxJson.Options);
+});
+
+// Tela doInicio — conteudo real (o "reference" do /home.json aponta aqui).
+app.MapGet("/msx/content/home-data.json", async (HttpContext context, CredentialResolver resolver,
+    MsxContentFactory factory) =>
+{
+    var credential = resolver.Resolve(context);
+    var content = await factory.BuildHomeAsync(context, credential);
+
+    content.Reference = null;
+
+    return Results.Json(content, MsxJson.Options);
 });
 
 // Canais: menu com as categorias de TV (coluna nativa do app, que rola e
@@ -545,9 +566,65 @@ app.MapMethods("/msx/history/record", ["GET", "POST"], async (HttpContext contex
 
     await history.RecordAsync(credential.Username, entry);
 
+    // Resposta de "server action": o MSX EXIGE response.data.action. Como
+    // aqui nao ha nada para atualizar na tela, a acao e o multi-action vazio
+    // ("[]") — o no-op oficial. Sem isso o MSX mostra "Execution error:
+    // Response data is missing." na TV.
     return Results.Json(new MsxServiceResponse
     {
-        Response = new MsxResponseEnvelope { Status = 200, Text = "OK" }
+        Response = new MsxResponseEnvelope
+        {
+            Status = 200,
+            Text = "OK",
+            Data = new { action = "[]" }
+        }
+    }, MsxJson.Options);
+});
+
+// Consulta do "ready" da tela doInicio: o MSX pergunta, toda vez que a tela
+// e exibida, se o historico mudou. Se mudou, a resposta recria a tela
+// (reload:content); se nao, e um no-op ("[]") — assim o app nao recarrega a
+// tela em laco.
+app.MapMethods("/msx/history/refresh", ["GET", "POST"], async (HttpContext context,
+    CredentialResolver resolver, WatchHistoryStore history) =>
+{
+    var credential = resolver.Resolve(context);
+
+    if (!credential.HasCredentials)
+    {
+        return Results.Json(new MsxServiceResponse
+        {
+            Response = new MsxResponseEnvelope
+            {
+                Status = 401,
+                Text = "Unauthorized",
+                Message = "Informe usuario e senha.",
+                Data = new { action = "[]" }
+            }
+        }, MsxJson.Options);
+    }
+
+    var version = await history.VersionAsync(credential.Username);
+    var stale = history.IsStale(credential.Username, version);
+
+    if (stale)
+    {
+        history.SetVersion(credential.Username, version);
+    }
+
+    // "reload:content" recria a tela doInicio com a faixa de "ultimos
+    // assistidos" atualizada. O MSX so aceita em tela carregada por URL (a
+    // doInicio e), por isso o "reference" no home.json.
+    var action = stale ? "reload:content" : "[]";
+
+    return Results.Json(new MsxServiceResponse
+    {
+        Response = new MsxResponseEnvelope
+        {
+            Status = 200,
+            Text = "OK",
+            Data = new { action }
+        }
     }, MsxJson.Options);
 });
 

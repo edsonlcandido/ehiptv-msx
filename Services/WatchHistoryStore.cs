@@ -32,6 +32,14 @@ public sealed class WatchHistoryStore
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _locks =
         new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// Versao do historico vista pela ultima vez pelo cliente (por usuario).
+    /// O MSX pergunta "o historico mudou?" ao voltar para oInicio; se mudou,
+    /// ele recria a tela. O marcador impede recarregar em laco.
+    /// </summary>
+    private readonly ConcurrentDictionary<string, string> _versions =
+        new(StringComparer.OrdinalIgnoreCase);
+
     private readonly SemaphoreSlim _diskLock = new(1, 1);
     private readonly HistoryOptions _options;
     private readonly ILogger<WatchHistoryStore> _logger;
@@ -107,6 +115,45 @@ public sealed class WatchHistoryStore
         return items
             .Take(Math.Max(0, take))
             .ToList();
+    }
+
+    /// <summary>
+    /// Versao do historico do usuario: quantos itens tem e quando o mais
+    /// recente foi assistido. Muda sempre que um item novo entra (ou sai).
+    /// </summary>
+    public async Task<string> VersionAsync(string username)
+    {
+        var items = await RecentAsync(username, int.MaxValue);
+
+        var newest = items.Count > 0 ? items[0].WatchedAt : DateTimeOffset.MinValue;
+
+        return $"{items.Count}|{newest:O}";
+    }
+
+    /// <summary>
+    /// Guarda a versao do historico que o cliente acabou de ver.
+    /// </summary>
+    public void SetVersion(string username, string version)
+    {
+        if (!string.IsNullOrWhiteSpace(username))
+        {
+            _versions[username] = version;
+        }
+    }
+
+    /// <summary>
+    /// True quando o historico mudou desde a ultima tela montada. O cliente
+    /// (MSX) usa isso para decidir se recria a tela doInicio.
+    /// </summary>
+    public bool IsStale(string username, string version)
+    {
+        if (string.IsNullOrWhiteSpace(username))
+        {
+            return false;
+        }
+
+        return !_versions.TryGetValue(username, out var seen) ||
+               !string.Equals(seen, version, StringComparison.Ordinal);
     }
 
     /// <summary>

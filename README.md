@@ -250,6 +250,28 @@ a página da série).
 O gancho está nos cartazes de **filmes** (grade e busca), nas linhas de **canais** (lista e busca)
 e nas linhas de **episódio** — no episódio, é a **série** que entra no histórico.
 
+### Como a faixa se atualiza quando o usuário volta para o Início
+
+Este é o ponto mais chato do recurso: **o MSX não pede o JSON de novo quando o usuário volta
+de uma tela** — ele restaura a tela que já estava montada. Sem mexer nisso, a seção "Últimos
+assistidos" continuaria congelada no que o app tinha servido na primeira vez.
+
+A tela do Início resolve isso com três peças:
+
+| Peça | Para que serve |
+|------|----------------|
+| `"reference": "…/msx/content/home-data.json"` | O conteúdo real fica em outro arquivo. É o que permite **recarregar** a tela (`reload:content`) mesmo tendo sido carregada no startup — o MSX só recarrega conteúdo de startup que vem por `reference`. |
+| `"ready": { "action": "execute:service:…/msx/history/refresh" }` | Roda **toda vez que a tela é exibida** (inclusive na volta do player). O serviço devolve `reload:content` se o histórico mudou, ou `[]` (nada) se não mudou. |
+| `"live"` no primeiro card | Mesma consulta, para versões do MSX que ainda não conhecem o objeto `ready`. |
+
+O `cache: false` + `reuse: false` no root completam: sem o `reuse: false` o MSX reaproveita a
+tela atual (atalho de "mesma URL") sem nem buscar o servidor.
+
+**Sem laço:** o app guarda a "versão" do histórico (quantos itens + quando o mais recente foi
+assistido) de cada usuário. A tela do Início grava a versão que ela serviu; o serviço de refresh
+só devolve `reload:content` se a versão atual for diferente da gravada — e aí grava a nova. Na
+prática são 2 POSTs por exibição da tela (o `ready` e o `live`), e nenhuma recarga extra.
+
 ### Onde o histórico fica
 
 Um arquivo JSON por usuário (`{HISTORY_PATH}/{usuario}.json`), gravado de forma atômica
@@ -305,6 +327,7 @@ e o `X-Forwarded-Proto` para montar as URLs públicas.
 | `GET /msx/start.json` | Start Object (aponta para a tela inicial) |
 | `GET /msx/menu.json` | Menu Root (barra lateral, opcional) |
 | `GET /msx/content/home.json` | Tela 1 — Início (os 3 itens + a seção "Últimos assistidos") |
+| `GET /msx/content/home-data.json` | Conteúdo real da tela do Início (é o `reference` do `home.json`) |
 | `GET /msx/menu/live.json` | Menu de TV (coluna nativa do app com todas as categorias) |
 | `GET /msx/content/live.json` | Tela 2 — Canais (lista no estilo *Channel List*) |
 | `GET /msx/content/live/{categoryId}.json` | Canais da categoria (mesma lista) |
@@ -325,6 +348,7 @@ e o `X-Forwarded-Proto` para montar as URLs públicas.
 | `GET /msx/service/search/{kind}.json?input=…` | Content service do Input Plugin (devolve a ação da página de resultados) |
 | `GET /msx/service/search/{kind}.json?q=…&offset=…&limit=…` | Content service do Paging Plugin (página de resultados da busca) |
 | `GET\|POST /msx/history/record?kind=…&id=…&category_id=…` | Grava um item em "últimos assistidos" (chamado pelo `trigger:start` do MSX) |
+| `GET\|POST /msx/history/refresh` | Consulta do `ready` da tela do Início: devolve `reload:content` se o histórico mudou (ou `[]` se não mudou) |
 | `GET /msx/history` | Inspeção do histórico do usuário (JSON simples, para depuração) |
 | `GET /player_api.php` | API Xtream Codes padrão (veja abaixo) |
 | `GET /msx/diagnostico.json` | Diagnóstico do provedor (ver abaixo) |
@@ -343,9 +367,9 @@ tela inicial fica em tela cheia com os 3 cards (TV / Filmes / Séries). O menu c
 (com todas as categorias) continua disponível em `/msx/menu.json`.
 
 A tela do Início é do tipo `"list"` com **duas seções empilhadas na vertical** (os 3 cards e
-"Últimos assistidos"), então o conteúdo **rola para baixo**. O `cache: false` no root desliga o
-cache do MSX nessa tela: sem ele a seção de últimos assistidos só apareceria depois de reiniciar
-o app na TV.
+"Últimos assistidos"), então o conteúdo **rola para baixo**. O `cache: false` + `reuse: false` no
+root desligam o reaproveitamento da tela, e o `reference` + o `ready` fazem a seção se atualizar
+quando o usuário volta do player (ver [Continuar assistindo](#continuar-assistindo-a-seção-últimos-assistidos-no-início)).
 
 ## Provedor bloqueado (404): cadeia de candidatos e relay
 

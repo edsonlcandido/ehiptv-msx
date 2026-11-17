@@ -144,13 +144,22 @@ public sealed class MsxContentFactory
     /// </summary>
     public async Task<MsxContent> BuildHomeAsync(HttpContext context, XtreamCredential credential)
     {
+        // Consulta de "o historico mudou?": o MSX chama esse servico quando a
+        // tela doInicio e exibida e, se a resposta for "reload:content", a
+        // tela e recriada com a faixa de "ultimos assistidos" atualizada.
+        var refreshUrl = $"execute:service:{BaseUrl(context)}/msx/history/refresh";
+
         var cards = new List<MsxContentItem>
         {
             // "Canais", "Filmes" e "Series" abrem o MENU do app (coluna
             // nativa): as categorias ficam na coluna da esquerda, que rola e
             // mostra todas, e o conteudo abre em tela cheia.
+            //
+            // O primeiro card tambem carrega o "live" que faz a consulta de
+            // atualizacao: assim o polling funciona mesmo em versoes do MSX
+            // que ainda nao conhecem o objeto "ready".
             HomeCard("msx-white-soft:live-tv", "Canais ao vivo",
-                SectionMenuUrl(context, "live.json"), "menu", "0,1,4,4"),
+                SectionMenuUrl(context, "live.json"), "menu", "0,1,4,4", refreshUrl),
             HomeCard("msx-white-soft:movie", "Filmes",
                 SectionMenuUrl(context, "vod.json"), "menu", "4,1,4,4"),
             HomeCard("msx-white-soft:video-library", "Séries",
@@ -160,6 +169,13 @@ public sealed class MsxContentFactory
         var pages = new List<MsxContentPage> { new() { Items = cards } };
 
         var recent = await _history.RecentAsync(credential.Username, _historyOptions.StripItems);
+
+        // O MSX mantem a tela doInicio montada quando o usuario volta do
+        // player (ele nao pede o JSON de novo). O "ready" abaixo e o que
+        // resolve: ao exibir a tela, o MSX pergunta ao app se o historico
+        // mudou e, se mudou, recria a tela com a faixa atualizada.
+        var version = await _history.VersionAsync(credential.Username);
+        _history.SetVersion(credential.Username, version);
 
         if (recent.Count > 0)
         {
@@ -192,7 +208,14 @@ public sealed class MsxContentFactory
         {
             Type = "list",
             Headline = "Eh! IPTV",
+            // "cache: false" + "reuse: false" = a tela e sempre recriada do
+            // zero quando aparece. Sem o "reuse: false", o MSX reaproveita a
+            // tela atual (atalho de mesma URL) e nem busca o JSON no
+            // servidor: a secao "Ultimos assistidos" ficaria congelada.
             Cache = false,
+            Reuse = false,
+            Flag = "home",
+            Ready = new MsxReady { Action = refreshUrl },
             Pages = pages
         };
     }
@@ -200,9 +223,14 @@ public sealed class MsxContentFactory
     /// <summary>
     /// Card da tela inicial: icone grande no centro e o nome centralizado
     /// embaixo ("alignment: center" centraliza o titulo do item).
+    ///
+    /// "liveUrl" (opcional) pendura um "live" no card: o MSX chama o servico
+    /// quando o card recebe o foco. E a rede de seguranca do "ready" para
+    /// versoes do MSX que nao conhecem o objeto "ready".
     /// </summary>
     private static MsxContentItem HomeCard(
-        string icon, string title, string url, string action = "content", string layout = "0,1,4,4") => new()
+        string icon, string title, string url, string action = "content", string layout = "0,1,4,4",
+        string? liveUrl = null) => new()
     {
         Type = "default",
         Icon = icon,
@@ -210,7 +238,10 @@ public sealed class MsxContentFactory
         Title = title,
         Alignment = "center",
         Layout = layout,
-        Action = $"{action}:{url}"
+        Action = $"{action}:{url}",
+        Live = string.IsNullOrWhiteSpace(liveUrl)
+            ? null
+            : new MsxLiveObject { Type = "setup", Action = liveUrl }
     };
 
     /// <summary>
@@ -1426,6 +1457,12 @@ public sealed class MsxContentFactory
     // ------------------------------------------------------------------
     // Helpers
     // ------------------------------------------------------------------
+
+    /// <summary>
+    /// Base publica do proprio app (usada pelo Start Object e pelo
+    /// "reference" da tela doInicio).
+    /// </summary>
+    public string PublicBaseUrl(HttpContext context) => BaseUrl(context);
 
     /// <summary>
     /// Base publica do proprio app.
